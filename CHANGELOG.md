@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed a false alarm: the insecure address is now checked for the page itself, not the root of the server.
+
 ## 0.2.0
 
 - `track` and `compare`: progress reports that show a client what was fixed, what broke and what is open.

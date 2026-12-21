@@ -265,7 +265,8 @@ def take_snapshot(
         robots_job = pool.submit(f.try_request, root + "/robots.txt")
         plain_job = None
         if snap.is_https and parts.port in (None, 443):
-            plain_job = pool.submit(f.try_request, f"http://{parts.hostname}/")
+            insecure = parts._replace(scheme="http", netloc=parts.hostname).geturl()
+            plain_job = pool.submit(f.try_request, insecure)
         assets = collect_assets(snap)
         snap.assets_total = len(assets)
         snap.assets = assets[:MAX_ASSETS]
@@ -315,11 +316,17 @@ def take_snapshot(
         snap.pages = list(found.values())
 
         if plain_job and (plain := plain_job.result()):
-            snap.http_redirects = plain.url.startswith("https://")
+            snap.http_redirects = _redirects_to_https(plain)
 
     if snap.is_https and not cert_error:
         snap.cert_days_left = _cert_days_left(parts.hostname, parts.port or 443, timeout)
     return snap
+
+
+def _redirects_to_https(plain: Reply) -> bool | None:
+    if plain.url.startswith("https://"):
+        return True
+    return False if plain.status < 400 else None  # an error page isn't a working insecure address
 
 
 def _is_sitemap(reply: Reply) -> bool:

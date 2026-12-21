@@ -102,6 +102,33 @@ def test_pages_that_cannot_be_judged(server, route, message):
         take_snapshot(server.url, allow_private=True)
 
 
+@pytest.mark.parametrize(
+    ("url", "status", "expected"),
+    [
+        ("https://a.example/", 200, True),
+        ("https://a.example/", 404, True),
+        ("http://a.example/", 200, False),
+        ("http://a.example/", 404, None),
+    ],
+)
+def test_only_a_working_insecure_page_counts_against_a_site(url, status, expected):
+    reply = fetch.Reply(url, status, {}, [], b"", "utf-8", 1, 1)
+    assert fetch._redirects_to_https(reply) is expected
+
+
+def test_the_insecure_version_of_the_same_page_is_checked(monkeypatch):
+    asked = []
+
+    def fake(self, url, method="GET", max_bytes=0):
+        asked.append(url)
+        return fetch.Reply(url, 200, {"content-type": "text/html"}, [], b"<p>hi</p>", "utf-8", 1, 1)
+
+    monkeypatch.setattr(fetch.Fetcher, "request", fake)
+    monkeypatch.setattr(fetch, "_cert_days_left", lambda *a: 90)
+    assert take_snapshot("https://a.example/shop/").http_redirects is False
+    assert "http://a.example/shop/" in asked
+
+
 def test_connection_refused_is_a_clean_error():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
