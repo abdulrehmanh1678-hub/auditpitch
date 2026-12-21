@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_marks.html" import meters %}
+{% block title %}{{ audit.site_name }}: {{ audit.score }}/100{% endblock %}
+{% block css %}
+.top { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; padding: 18px 0 36px; align-items: center; }
+.score { font-size: 68px; font-weight: 650; letter-spacing: -.04em; line-height: 1; }
+.meters { width: 100%; border-collapse: collapse; } .meters th { text-align: left; font-weight: 450; padding: 7px 16px 7px 0; }
+.meters .track-cell { width: 45%; } .meters .num { text-align: right; font-weight: 600; width: 44px; } .meters .none { text-align: right; color: var(--soft); }
+.track { display: block; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--brand) 18%, var(--bg)); overflow: hidden; }
+.track span { display: block; height: 100%; background: var(--brand); border-radius: 0 4px 4px 0; }
+section { border-top: 1px solid var(--line); padding: 30px 0; }
+pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border-radius: 8px; padding: 20px 22px; margin: 0 0 16px; }
+iframe { width: 100%; height: 720px; border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-top: 18px; }
+@media (max-width: 720px) { .top { grid-template-columns: 1fr; gap: 24px; } }
+{% endblock %}
+{% block body %}
+<div class="top">
+  <div><h1>{{ audit.site_name }}</h1><p class="score">{{ audit.score }}</p><p>{{ verdict }}. {{ audit.issues|length }} {{ 'issue' if audit.issues|length == 1 else 'issues' }} found.</p>
+  {% if audit.issues %}<p class="soft">Fixing everything: about {{ '%g'|format(quote.total_hours) }} hours, {{ quote.total_price }}.</p>{% endif %}</div>
+  {{ meters(audit, categories) }}
+</div>
+<section>
+  <h2>Email draft</h2>
+  <p class="soft">Add something personal before you send it.</p>
+  <pre id="email">Subject: {{ email.subject }}
+
+{{ email.body }}</pre>
+  <button id="copy" class="plain">Copy email</button>
+</section>
+<section>
+  <h2>Client report</h2>
+  <div class="actions">
+    {% if can_pdf %}<a class="button" href="{{ url_for('pdf', key=key) }}">Download PDF</a>{% endif %}
+    <a class="button plain" href="{{ url_for('report', key=key, download=1) }}">Download HTML</a>
+    <a class="button plain" href="{{ url_for('report', key=key, noquote=1) }}" target="_blank" rel="noopener">Open without prices</a>
+  </div>
+  <iframe src="{{ url_for('report', key=key) }}" title="Client report"></iframe>
+</section>
+<script>
+const copy = document.getElementById('copy');
+copy.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(document.getElementById('email').textContent); copy.textContent = 'Copied'; }
+  catch { copy.textContent = 'Select the text and copy it'; }
+  setTimeout(() => { copy.textContent = 'Copy email'; }, 2000);
+});
+</script>
+{% endblock %}

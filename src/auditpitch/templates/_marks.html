@@ -1,0 +1,17 @@
+{% macro mark(severity) %}
+<span class="mark {{ severity }}"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+{% if severity == 'critical' %}<path d="M5 1h6l4 4v6l-4 4H5l-4-4V5z"/><path class="ink" d="M8 4v5M8 11.2v.6"/>
+{% elif severity == 'important' %}<path d="M8 1l7.5 14H.5z"/><path class="ink" d="M8 6v4.5M8 12.4v.4"/>
+{% elif severity == 'minor' %}<circle cx="8" cy="8" r="7"/><path class="ink" d="M4.8 8h6.4"/>
+{% else %}<circle cx="8" cy="8" r="7"/><path class="ink" d="M4.6 8.2l2.4 2.4 4.4-5"/>{% endif %}
+</svg>{{ {'critical': 'Critical', 'important': 'Important', 'minor': 'Minor', 'good': 'Passed'}[severity] }}</span>
+{% endmacro %}
+{% macro meters(audit, categories) %}
+<table class="meters">
+{% for key, label in categories.items() %}{% set value = audit.scores[key] %}
+<tr><th scope="row">{{ label }}</th>
+{% if value is none %}<td class="none" colspan="2">Not checked</td>
+{% else %}<td class="track-cell"><span class="track"><span style="width:{{ value }}%"></span></span></td><td class="num">{{ value }}</td>{% endif %}</tr>
+{% endfor %}
+</table>
+{% endmacro %}

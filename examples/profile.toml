@@ -1,0 +1,8 @@
+# A made-up freelancer, used for the sample report.
+name = "Sam Rivers"
+business = "Rivers Web Studio"
+email = "sam@rivers-studio.example"
+website = "https://rivers-studio.example"
+color = "#0f4c5c"
+currency = "USD"
+rate = 25

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}AuditPitch: audit a website{% endblock %}
+{% block css %}
+main { max-width: 660px; padding-top: 5vh; }
+.row { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 14px; margin: 18px 0 24px; }
+.error { border-left: 4px solid #dc3c3d; background: var(--panel); padding: 12px 16px; }
+.sample { margin-top: 38px; padding-top: 24px; border-top: 1px solid var(--line); }
+form { margin-top: 28px; }
+@media (max-width: 560px) { .row { grid-template-columns: 1fr 1fr; } .row > :first-child { grid-column: 1 / -1; } }
+{% endblock %}
+{% block body %}
+<main>
+<h1>Find what a website is getting wrong</h1>
+<p class="soft">You get a report to send to the owner, a price based on your rate, and a draft email.</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="{{ url_for('audit') }}" id="audit">
+  <label for="url">Website address</label>
+  <input id="url" name="url" required autofocus inputmode="url" autocapitalize="none" spellcheck="false" placeholder="example.com" value="{{ form.get('url', '') }}">
+  <div class="row">
+    <div><label for="name">Your name</label><input id="name" name="name" maxlength="80" value="{{ form.get('name') or sender.name }}"></div>
+    <div><label for="rate">Hourly rate</label><input id="rate" name="rate" type="number" min="0" max="1000000" step="any" value="{{ form.get('rate') or '%g'|format(sender.rate) }}"></div>
+    <div><label for="currency">Currency</label><input id="currency" name="currency" maxlength="8" value="{{ form.get('currency') or sender.currency }}"></div>
+  </div>
+  <button>Audit website</button>
+</form>
+<form class="sample" method="post" action="{{ url_for('demo') }}">
+  <p class="soft">Want to see one first? Open the report for a made-up bakery.</p>
+  <button class="plain">Open sample report</button>
+</form>
+</main>
+<script>
+const form = document.getElementById('audit'), button = form.querySelector('button');
+form.addEventListener('submit', () => { button.disabled = true; button.textContent = 'Auditing, this can take 20 seconds…'; });
+addEventListener('pageshow', () => { button.disabled = false; button.textContent = 'Audit website'; });
+</script>
+{% endblock %}
