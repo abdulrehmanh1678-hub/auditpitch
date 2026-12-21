@@ -10,7 +10,7 @@ hourly rate. Give it a list of leads and it tells you which ones to contact firs
 
 ![A sample report for a made-up bakery](docs/report.png)
 
-See the full [sample report (PDF)](docs/sample-report.pdf). The bakery is fictional.
+See the full [live sample report](https://abdulrehmanh1678-hub.github.io/auditpitch/) or the [PDF version](docs/sample-report.pdf). The bakery is fictional.
 
 ## Try it
 
