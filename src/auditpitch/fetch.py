@@ -10,16 +10,23 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.robotparser import RobotFileParser
 
 import httpx
 
 from . import __version__
-from .model import Asset, AuditError, Snapshot
+from .model import Asset, AuditError, Link, Snapshot
 
 USER_AGENT = f"Mozilla/5.0 (compatible; AuditPitch/{__version__}; website audit)"
 MAX_HTML = 5_000_000
 MAX_ASSETS = 40
+MAX_LINKS = 40
+MAX_PAGES = 10
+NOT_A_PAGE = re.compile(
+    r"\.(pdf|jpe?g|png|gif|webp|svg|zip|docx?|xlsx?|pptx?|mp[34]|xml|json|txt|css|js)$", re.I
+)
+KEY_PAGE = re.compile(r"service|product|shop|menu|pric|about|contact|book|work|portfolio", re.I)
 MAX_REDIRECTS = 8
 CHALLENGE = re.compile(r"cf-chl|challenge-platform/h/|<title>\s*just a moment|captcha-delivery\.com", re.I)
 
@@ -161,6 +168,36 @@ def collect_assets(snapshot: Snapshot) -> list[Asset]:
     return list(seen.values())
 
 
+def collect_links(snapshot: Snapshot) -> list[Link]:
+    seen: dict[str, Link] = {}
+    for a in snapshot.soup("a", href=True):
+        try:
+            url = urldefrag(urljoin(snapshot.url, a["href"].strip())).url
+            parts = urlsplit(url)
+        except ValueError:
+            continue
+        # Links with a query can do things, such as adding to a basket, so they are left alone.
+        if parts.scheme in ("http", "https") and not parts.query and url != snapshot.url:
+            seen.setdefault(url, Link(url, a.get_text(" ", strip=True)))
+    return list(seen.values())
+
+
+def _check_link(f: Fetcher, link: Link) -> None:
+    reply = f.try_request(link.url, "HEAD")
+    if reply and reply.status in (404, 410):
+        reply = f.try_request(link.url, "GET", 1)  # some servers answer HEAD wrongly, so make sure
+    link.status = reply.status if reply else None
+
+
+def _fetch_page(f: Fetcher, url: str) -> Snapshot | None:
+    reply = f.try_request(url, "GET", MAX_HTML)
+    if not reply or reply.status != 200 or "html" not in reply.headers.get("content-type", ""):
+        return None
+    if urlsplit(reply.url).netloc != urlsplit(url).netloc or CHALLENGE.search(reply.text[:20_000]):
+        return None
+    return Snapshot(url=reply.url, html=reply.text, headers=reply.headers)
+
+
 def _cert_days_left(host: str, port: int, timeout: float) -> int | None:
     try:
         with (
@@ -189,7 +226,10 @@ def _load_page(url: str, timeout: float, allow_private: bool) -> tuple[Reply, st
         raise
 
 
-def take_snapshot(raw_url: str, timeout: float = 15, allow_private: bool = False) -> Snapshot:
+def take_snapshot(
+    raw_url: str, timeout: float = 15, allow_private: bool = False, pages: int = 1
+) -> Snapshot:
+    """Collect everything the checks need. ``pages`` is the most pages to read, homepage included."""
     url = normalise_url(raw_url)
     host = urlsplit(url).hostname
     try:
@@ -251,6 +291,29 @@ def take_snapshot(raw_url: str, timeout: float = 15, allow_private: bool = False
             snap.has_sitemap = True
         elif any(replies):
             snap.has_sitemap = False
+
+        rules = RobotFileParser()
+        rules.parse(robots.text.splitlines() if snap.has_robots else [])
+
+        def allowed(link: Link) -> bool:
+            return urlsplit(link.url).netloc != parts.netloc or rules.can_fetch("AuditPitch", link.url)
+
+        links = [link for link in collect_links(snap) if allowed(link)]
+        snap.links = links[:MAX_LINKS]
+        list(pool.map(lambda link: _check_link(f, link), snap.links))
+
+        inner = [
+            link for link in links
+            if urlsplit(link.url).netloc == parts.netloc
+            and not NOT_A_PAGE.search(urlsplit(link.url).path)
+            and (link.status or 200) < 400
+        ]
+        inner.sort(key=lambda link: not KEY_PAGE.search(link.url + " " + link.text))
+        wanted = [link.url for link in inner[: max(0, min(pages, MAX_PAGES) - 1)]]
+        found = {p.url: p for p in pool.map(lambda url: _fetch_page(f, url), wanted) if p}
+        found.pop(snap.url, None)  # a link that led back to the homepage
+        snap.pages = list(found.values())
+
         if plain_job and (plain := plain_job.result()):
             snap.http_redirects = plain.url.startswith("https://")
 

@@ -1,0 +1,27 @@
+{% extends "_sheet.html" %}
+{% from "_marks.html" import mark %}
+{% block title %}Progress report: {{ p.after.site_name }}{% endblock %}
+{% block heading %}Progress report for {{ p.after.site_name }}{% endblock %}
+{% block subheading %}{{ p.after.url }}, {{ p.before.audited_at|day }} to {{ p.after.audited_at|day }}{% endblock %}
+{% block body %}
+  <section class="overview">
+    <div class="score"><div class="change"><span class="was">{{ p.before.score }}</span><span class="arrow" aria-label="to">→</span><b>{{ p.after.score }}</b></div><p>out of 100</p></div>
+    <table class="plain" style="margin: 0"><thead><tr><th scope="col">Area</th><th scope="col" class="n">Before</th><th scope="col" class="n">Now</th></tr></thead><tbody>
+    {% for key, label in categories.items() %}
+    <tr><td>{{ label }}</td>{% for a in (p.before, p.after) %}<td class="n">{{ 'Not checked' if a.scores[key] is none else a.scores[key] }}</td>{% endfor %}</tr>
+    {% endfor %}
+    </tbody></table>
+  </section>
+  {% for heading, group, empty in (('Fixed', p.fixed, 'No issues were resolved in this period.'), ('New since last time', p.new, 'Nothing new. Everything that worked before still works.')) %}
+  <h2>{{ heading }}</h2>
+  {% for f in group %}
+  <article class="issue brief"><div class="issue-head"><h3>{{ f.title }}</h3>{{ mark(f.severity) }}</div><p>{{ f.evidence }}</p></article>
+  {% else %}<p class="lede">{{ empty }}</p>
+  {% endfor %}
+  {% endfor %}
+  <h2>Still open</h2>
+  {% for f in p.still_open %}
+  <article class="issue brief"><div class="issue-head"><h3>{{ f.title }}</h3>{{ mark(f.severity) }}</div><p>{{ f.evidence }}</p><p class="fix">{{ f.fix }}</p></article>
+  {% else %}<p class="lede">Nothing is left to fix.</p>
+  {% endfor %}
+{% endblock %}

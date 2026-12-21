@@ -9,11 +9,12 @@ from pathlib import Path
 
 from . import __version__
 from .batch import audit_leads, read_leads, slug, write_results
-from .checks import run_audit
-from .fetch import take_snapshot
+from .checks import RULES, run_audit
+from .fetch import MAX_PAGES, take_snapshot
 from .model import CATEGORIES, Audit, AuditError
 from .pitch import Profile, build_email, build_quote, opportunity
-from .report import render_report, verdict, write_pdf
+from .progress import build_update_email, compare, latest, load, save
+from .report import render_progress, render_report, verdict, write_pdf
 
 PROFILE = Path("auditpitch.toml")
 TEMPLATE = """\
@@ -25,6 +26,10 @@ website = ""
 color = "#0f4c5c"   # your brand color
 currency = "USD"
 rate = 25           # your hourly rate, used for quotes
+
+# Optional: your own time estimates. Run "auditpitch rules" to see every check and its default.
+[hours]
+# mobile = 12
 """
 
 
@@ -60,7 +65,24 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("url")
     a.add_argument("--pdf", action="store_true", help="also save a PDF (needs Chrome or Edge)")
     a.add_argument("--json", action="store_true", help="print the result as JSON and write no files")
+    a.add_argument(
+        "--pages", type=int, choices=range(1, MAX_PAGES + 1), default=1, metavar=f"1-{MAX_PAGES}",
+        help="how many pages to check, homepage included (default: 1)",
+    )
     a.set_defaults(run=_audit)
+
+    t = sub.add_parser("track", parents=[shared, network], help="audit again and report what changed")
+    t.add_argument("url")
+    t.add_argument("--pdf", action="store_true", help="also save a PDF (needs Chrome or Edge)")
+    t.set_defaults(run=_track)
+
+    c = sub.add_parser("compare", parents=[shared], help="compare two saved audits of the same site")
+    c.add_argument("before", type=Path, help="the older .json file")
+    c.add_argument("after", type=Path, help="the newer .json file")
+    c.add_argument("--pdf", action="store_true", help="also save a PDF (needs Chrome or Edge)")
+    c.set_defaults(run=_compare)
+
+    sub.add_parser("rules", help="list every check").set_defaults(run=_rules)
 
     b = sub.add_parser("batch", parents=[shared, network], help="audit a list of leads and rank them")
     b.add_argument("file", type=Path, help="CSV with a url column, or a text file with one address per line")
@@ -95,11 +117,50 @@ def _profile(args) -> Profile:
 
 def _audit(args) -> int:
     profile = _profile(args)
-    audit = run_audit(take_snapshot(args.url, args.timeout, args.allow_private))
+    audit = run_audit(take_snapshot(args.url, args.timeout, args.allow_private, args.pages))
     if args.json:
         print(json.dumps(audit.to_dict(), indent=2, ensure_ascii=False))
         return 0
     _save(audit, profile, args)
+    return 0
+
+
+def _track(args) -> int:
+    profile = _profile(args)
+    audit = run_audit(take_snapshot(args.url, args.timeout, args.allow_private))
+    folder = args.out / "history" / slug(audit.url)
+    previous = latest(folder)
+    save(audit, folder)
+    if previous is None:
+        _print_summary(audit, profile)
+        print(f"\nSaved as the starting point in {folder}. Run this again later to see what changed.")
+        return 0
+    return _report_progress(previous, audit, profile, args)
+
+
+def _compare(args) -> int:
+    return _report_progress(load(args.before), load(args.after), _profile(args), args)
+
+
+def _report_progress(before: Audit, after: Audit, profile: Profile, args) -> int:
+    p = compare(before, after)
+    print(f"\n{after.site_name}: {before.score} to {after.score} out of 100")
+    for label, group in (("Fixed", p.fixed), ("New", p.new), ("Still open", p.still_open)):
+        print(f"\n{label}: {len(group)}")
+        for f in group:
+            print(f"  {f.title}")
+    email = build_update_email(p, profile)
+    base = args.out / f"{slug(after.url)}.progress"
+    _write(base, render_progress(p, profile), f"Subject: {email.subject}\n\n{email.body}", args.pdf)
+    return 0
+
+
+def _rules(_args) -> int:
+    for category, label in CATEGORIES.items():
+        print(f"\n{label}")
+        for r in RULES:
+            if r.category == category:
+                print(f"  {r.id:<18}{r.hours:>5g} h  {r.good}")
     return 0
 
 
@@ -112,14 +173,17 @@ def _demo(args) -> int:
 
 def _save(audit: Audit, profile: Profile, args) -> None:
     _print_summary(audit, profile)
-    args.out.mkdir(parents=True, exist_ok=True)
-    base = args.out / slug(audit.url)
-    html = render_report(audit, profile, not args.no_quote)
     email = build_email(audit, profile)
+    html = render_report(audit, profile, not args.no_quote)
+    _write(args.out / slug(audit.url), html, f"Subject: {email.subject}\n\n{email.body}", args.pdf)
+
+
+def _write(base: Path, html: str, email: str, pdf: bool) -> None:
+    base.parent.mkdir(parents=True, exist_ok=True)
     files = [Path(f"{base}.html"), Path(f"{base}.email.txt")]
     files[0].write_text(html, encoding="utf-8")
-    files[1].write_text(f"Subject: {email.subject}\n\n{email.body}", encoding="utf-8")
-    if args.pdf:
+    files[1].write_text(email, encoding="utf-8")
+    if pdf:
         files.append(Path(f"{base}.pdf"))
         write_pdf(html, files[-1])
     print("\nSaved")
@@ -140,6 +204,10 @@ def _print_summary(audit: Audit, profile: Profile) -> None:
             print(f"  [{f.severity}] {f.title}\n      {f.evidence}")
         q = build_quote(audit, profile)
         print(f"\nFixing all {len(audit.issues)} issues: about {q.total_hours:g} hours, {q.total_price}")
+    for page in audit.pages:
+        print(f"\n{page.url}: {len(page.issues)} to improve")
+        for f in page.issues:
+            print(f"  {f.title}")
     for note in audit.notes:
         print(f"\nNote: {note}")
 

@@ -6,12 +6,21 @@ import os
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from .model import CATEGORIES, Audit, AuditError
 from .pitch import Profile, build_quote
+from .progress import Progress
+
+
+def _day(when: datetime) -> str:
+    local = when.astimezone()  # the sender's local date, not UTC
+    return f"{local.day} {local:%B %Y}"
+
 
 env = Environment(
     loader=PackageLoader("auditpitch"),
@@ -20,6 +29,8 @@ env = Environment(
     trim_blocks=True,
     lstrip_blocks=True,
 )
+env.filters["day"] = _day
+env.filters["path"] = lambda url: unquote(urlsplit(url).path) or "/"
 env.filters["hours"] = lambda h: f"{h:g} hour" if h == 1 else f"{h:g} hours"
 
 
@@ -34,15 +45,17 @@ def verdict(score: int) -> str:
 
 
 def render_report(audit: Audit, profile: Profile, show_quote: bool = True) -> str:
-    day = audit.audited_at.astimezone()  # the sender's local date, not UTC
     return env.get_template("report.html").render(
         audit=audit,
         profile=profile,
         quote=build_quote(audit, profile) if show_quote else None,
         categories=CATEGORIES,
         verdict=verdict(audit.score),
-        date=f"{day.day} {day:%B %Y}",
     )
+
+
+def render_progress(progress: Progress, profile: Profile) -> str:
+    return env.get_template("progress.html").render(p=progress, profile=profile, categories=CATEGORIES)
 
 
 def find_browser() -> str | None:

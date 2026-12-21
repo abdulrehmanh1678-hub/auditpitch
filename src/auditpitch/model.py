@@ -34,6 +34,13 @@ class Asset:
 
 
 @dataclass
+class Link:
+    url: str
+    text: str
+    status: int | None = None  # None when the answer was unclear
+
+
+@dataclass
 class Snapshot:
     """Everything observed about a site. Checks only read this, so they never touch the network.
 
@@ -49,6 +56,8 @@ class Snapshot:
     html_bytes: int = 0
     assets: list[Asset] = field(default_factory=list)
     assets_total: int = 0
+    links: list[Link] = field(default_factory=list)
+    pages: list[Snapshot] = field(default_factory=list)  # other pages of the same site
     http_redirects: bool | None = None
     has_robots: bool | None = None
     has_sitemap: bool | None = None
@@ -103,6 +112,12 @@ class Finding:
         return "critical" if self.weight >= 8 else "important" if self.weight >= 4 else "minor"
 
 
+@dataclass
+class PageAudit:
+    url: str
+    issues: list[Finding]
+
+
 SEVERITY_ORDER = {"critical": 0, "important": 1, "minor": 2, "good": 3}
 
 
@@ -117,6 +132,7 @@ class Audit:
     emails: list[str] = field(default_factory=list)
     phones: list[str] = field(default_factory=list)
     site_name: str = ""
+    pages: list[PageAudit] = field(default_factory=list)
 
     @property
     def issues(self) -> list[Finding]:
@@ -139,18 +155,52 @@ class Audit:
             "category_scores": self.scores,
             "notes": self.notes,
             "contacts": {"emails": self.emails, "phones": self.phones},
-            "findings": [
-                {
-                    "id": f.id,
-                    "category": f.category,
-                    "status": f.status,
-                    "severity": f.severity,
-                    "title": f.title,
-                    "evidence": f.evidence,
-                    "impact": f.impact,
-                    "fix": f.fix,
-                    "estimated_hours": f.hours,
-                }
-                for f in [*self.issues, *self.passed]
+            "findings": [_finding_to_dict(f) for f in [*self.issues, *self.passed]],
+            "other_pages": [
+                {"url": p.url, "issues": [_finding_to_dict(f) for f in p.issues]} for p in self.pages
             ],
         }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Audit:
+        """Load a saved audit. Raises AuditError when the data isn't one."""
+        try:
+            return cls(
+                url=str(data["url"]),
+                audited_at=datetime.fromisoformat(data["audited_at"]),
+                findings=[_finding_from_dict(f) for f in data["findings"]],
+                scores={c: data["category_scores"][c] for c in CATEGORIES},
+                score=int(data["score"]),
+                notes=list(data["notes"]),
+                emails=list(data["contacts"]["emails"]),
+                phones=list(data["contacts"]["phones"]),
+                site_name=str(data["site_name"]),
+                pages=[
+                    PageAudit(p["url"], [_finding_from_dict(f) for f in p["issues"]])
+                    for p in data["other_pages"]
+                ],
+            )
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise AuditError("This file is not a saved AuditPitch audit.") from None
+
+
+def _finding_to_dict(f: Finding) -> dict:
+    return {
+        "id": f.id,
+        "category": f.category,
+        "status": f.status,
+        "severity": f.severity,
+        "title": f.title,
+        "evidence": f.evidence,
+        "impact": f.impact,
+        "fix": f.fix,
+        "weight": f.weight,
+        "estimated_hours": f.hours,
+    }
+
+
+def _finding_from_dict(d: dict) -> Finding:
+    if d["category"] not in CATEGORIES or d["status"] not in (PASS, WARN, FAIL):
+        raise ValueError(d["id"])
+    text = [str(d[k]) for k in ("id", "category", "status", "title", "evidence", "impact", "fix")]
+    return Finding(*text, weight=int(d["weight"]), hours=float(d["estimated_hours"]))

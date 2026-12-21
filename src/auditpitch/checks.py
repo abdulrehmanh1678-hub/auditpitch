@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 
-from .model import CATEGORIES, FAIL, PASS, WARN, Audit, Finding, Snapshot
+from .model import CATEGORIES, FAIL, PASS, WARN, Audit, Finding, PageAudit, Snapshot
 
 
 @dataclass
@@ -601,6 +601,23 @@ def contact(s):
     return Outcome(FAIL, "No contact page, email link or enquiry form was found.")
 
 
+@rule(
+    "broken-links", "conversion", weight=5, hours=0.5,
+    bad="Some links lead nowhere", good="The links work",
+    impact="Visitors who hit an error page often give up, and it makes the business look careless.",
+    fix="Correct or remove each broken link.",
+)
+def broken_links(s):
+    known = [link for link in s.links if link.status is not None]
+    if not known:
+        return None
+    broken = [link for link in known if link.status in (404, 410)]
+    if broken:
+        examples = ", ".join(f"“{_clip(b.text or b.url, 40)}”" for b in broken[:3])
+        return Outcome(FAIL, f"Broken links: {len(broken)} of {len(known)} checked, including {examples}.")
+    return _ok(f"No broken links among the {len(known)} checked.")
+
+
 CTA = re.compile(
     r"\b(book|order|buy|shop|reserve|schedule|appointment|quote|get started|sign up|subscribe|"
     r"contact us|call (us|now)|enquire|inquire|start|try|join|donate|add to cart|whatsapp)\b", re.I,
@@ -699,9 +716,13 @@ def _contacts(s: Snapshot) -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(emails)), list(dict.fromkeys(phones))
 
 
-def run_audit(s: Snapshot) -> Audit:
-    findings: list[Finding] = []
-    for r in RULES:
+# The rules that make sense page by page. The rest describe the server or the site as a whole.
+PAGE_RULES = {"indexable", "title", "description", "h1", "alt-text", "form-labels", "link-names", "mobile"}
+
+
+def _run_rules(s: Snapshot, rules: list[Rule]) -> list[Finding]:
+    findings = []
+    for r in rules:
         if r.needs_content and s.is_js_shell:
             continue
         out = r.run(s)
@@ -711,6 +732,33 @@ def run_audit(s: Snapshot) -> Audit:
         findings.append(
             Finding(r.id, r.category, out.status, wording, out.evidence, r.impact, r.fix, r.weight, r.hours)
         )
+    return findings
+
+
+def _audit_pages(s: Snapshot) -> list[PageAudit]:
+    def page_title(p: Snapshot) -> str:
+        return p.soup.title.get_text(" ", strip=True) if p.soup.title else ""
+
+    titles = {page_title(s)}
+    audits = []
+    for page in s.pages:
+        issues = [f for f in _run_rules(page, [r for r in RULES if r.id in PAGE_RULES]) if f.status != PASS]
+        text = page_title(page)
+        if text and text in titles and not page.is_js_shell:
+            issues.append(
+                Finding(
+                    "duplicate-title", "seo", WARN, "The title is the same as another page's",
+                    f"“{_clip(text)}”", "Google can't tell which page to show.",
+                    "Give every page its own title.", 3, 0.25,
+                )
+            )
+        titles.add(text)
+        audits.append(PageAudit(page.url, sorted(issues, key=lambda f: -f.weight)))
+    return audits
+
+
+def run_audit(s: Snapshot) -> Audit:
+    findings = _run_rules(s, RULES)
 
     scores: dict[str, int | None] = {}
     for category in CATEGORIES:
@@ -730,4 +778,15 @@ def run_audit(s: Snapshot) -> Audit:
     if s.assets_total > len(s.assets):
         notes.append(f"Only the first {len(s.assets)} of {s.assets_total} files on the page were measured.")
     emails, phones = _contacts(s)
-    return Audit(s.url, s.fetched_at, findings, scores, round(overall), notes, emails, phones, _site_name(s))
+    return Audit(
+        url=s.url,
+        audited_at=s.fetched_at,
+        findings=findings,
+        scores=scores,
+        score=round(overall),
+        notes=notes,
+        emails=emails,
+        phones=phones,
+        site_name=_site_name(s),
+        pages=_audit_pages(s),
+    )

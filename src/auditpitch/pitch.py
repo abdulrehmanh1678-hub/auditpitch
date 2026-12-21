@@ -5,10 +5,10 @@ from __future__ import annotations
 import math
 import re
 import tomllib
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from .model import CATEGORIES, Audit, AuditError
+from .model import CATEGORIES, Audit, AuditError, Finding
 
 
 @dataclass
@@ -22,6 +22,7 @@ class Profile:
     color: str = "#0f4c5c"
     currency: str = "USD"
     rate: float = 25.0
+    hours: dict[str, float] = field(default_factory=dict)  # your own estimates, by rule id
 
     def __post_init__(self):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", self.color):
@@ -32,8 +33,24 @@ class Profile:
             raise AuditError("The hourly rate must be a number.") from None
         if not (math.isfinite(self.rate) and 0 <= self.rate <= 1_000_000):
             raise AuditError("The hourly rate must be a positive number.")
+        self._check_hours()
         if self.website and not re.match(r"https?://", self.website, re.I):
             self.website = "https://" + self.website
+
+    def _check_hours(self) -> None:
+        from .checks import RULES
+
+        known = {r.id for r in RULES}
+        if not isinstance(self.hours, dict):
+            raise AuditError("Write your own estimates in a [hours] section.")
+        for rule, value in self.hours.items():
+            if rule not in known:
+                raise AuditError(f"[hours] has an unknown check: {rule}. See 'auditpitch rules'.")
+            if type(value) not in (int, float) or not (math.isfinite(value) and 0 <= value <= 1000):
+                raise AuditError(f"The hours for {rule} must be a positive number.")
+
+    def estimate(self, finding: Finding) -> float:
+        return self.hours.get(finding.id, finding.hours)
 
     @property
     def on_color(self) -> str:
@@ -78,9 +95,9 @@ def money(profile: Profile, amount: float) -> str:
     return f"{profile.currency} {amount:,.0f}"
 
 
-def _hours(issues) -> float:
+def _hours(issues: list[Finding], profile: Profile) -> float:
     """Total effort rounded up to the next half hour."""
-    return math.ceil(sum(f.hours for f in issues) * 2) / 2
+    return math.ceil(sum(profile.estimate(f) for f in issues) * 2) / 2
 
 
 def build_quote(audit: Audit, profile: Profile) -> Quote:
@@ -91,15 +108,15 @@ def build_quote(audit: Audit, profile: Profile) -> Quote:
         packages.append(_package("Essentials", "Fixes the critical and important issues.", urgent, profile))
     if issues:
         packages.append(_package("Complete", "Fixes everything in this report.", issues, profile))
-    by_category = {c: sum(f.hours for f in issues if f.category == c) for c in CATEGORIES}
-    total = _hours(issues)
+    by_category = {c: sum(profile.estimate(f) for f in issues if f.category == c) for c in CATEGORIES}
+    total = _hours(issues, profile)
     return Quote(
         packages, {c: h for c, h in by_category.items() if h}, total, money(profile, total * profile.rate)
     )
 
 
 def _package(name, summary, issues, profile) -> Package:
-    hours = _hours(issues)
+    hours = _hours(issues, profile)
     return Package(name, summary, [f.title for f in issues], hours, money(profile, hours * profile.rate))
 
 
